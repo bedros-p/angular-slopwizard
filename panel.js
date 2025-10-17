@@ -92,6 +92,7 @@ import('/acorn.mjs').then(acorn => {
     });
 
     function findInvocations() {
+      const container = document.getElementById('invocations-container');
       fileContents.forEach(file => {
         try {
           const ast = acorn.parse(file.content, {ecmaVersion: 2020, locations: true});
@@ -99,7 +100,24 @@ import('/acorn.mjs').then(acorn => {
             if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression') {
               const calleeName = `${node.callee.object.name}.${node.callee.property.name}`;
               if (callees.has(calleeName)) {
-                console.log(`Found invocation of ${calleeName} in ${file.url} at line ${node.loc.start.line}`);
+                const code = file.content.substring(node.start, node.end);
+                const formattedCode = js_beautify(code, { indent_size: 2 });
+
+                const details = document.createElement('details');
+                const summary = document.createElement('summary');
+                summary.textContent = `Found invocation of ${calleeName} in ${file.url} at line ${node.loc.start.line}`;
+
+                const pre = document.createElement('pre');
+                const codeEl = document.createElement('code');
+                codeEl.classList.add('language-js');
+                codeEl.textContent = formattedCode;
+
+                pre.appendChild(codeEl);
+                details.appendChild(summary);
+                details.appendChild(pre);
+                container.appendChild(details);
+
+                hljs.highlightElement(codeEl);
               }
             }
           });
