@@ -254,7 +254,33 @@ function findInvocations(fileContents, callees, acorn, moduleToContentMap) {
     if (moduleRegularContainer.children.length > 0 || moduleMaterialContainer.children.length > 0) {
       const moduleDetails = document.createElement('details');
       const moduleSummary = document.createElement('summary');
-      moduleSummary.textContent = `Module: ${moduleName}`;
+      const totalComponents = moduleRegularContainer.children.length + moduleMaterialContainer.children.length;
+      let componentNames = [];
+      Array.from(moduleRegularContainer.children).forEach(child => {
+        const summarySpan = child.querySelector('summary span:last-child');
+        if (summarySpan) componentNames.push(summarySpan.textContent);
+      });
+      Array.from(moduleMaterialContainer.children).forEach(child => {
+        const summarySpan = child.querySelector('summary span:last-child');
+        if (summarySpan) componentNames.push(summarySpan.textContent);
+      });
+
+      const previewComponents = componentNames.slice(0, 3).join(', ') + (componentNames.length > 3 ? ', ...' : '');
+      moduleSummary.style.display = 'flex';
+      moduleSummary.style.justifyContent = 'space-between';
+      moduleSummary.style.alignItems = 'center';
+
+      const moduleInfoSpan = document.createElement('span');
+      moduleInfoSpan.textContent = `Module: ${moduleName} [${totalComponents} components]`;
+      moduleSummary.appendChild(moduleInfoSpan);
+
+      const componentPreviewSpan = document.createElement('span');
+      const previewText = componentNames.join(', ');
+      componentPreviewSpan.textContent = previewText.length > 20 ? previewText.substring(0, 20) + '...' : previewText;
+      componentPreviewSpan.style.marginLeft = '10px'; // Add some spacing
+      componentPreviewSpan.style.fontStyle = 'italic';
+      componentPreviewSpan.style.color = '#888';
+      moduleSummary.appendChild(componentPreviewSpan);
       moduleDetails.appendChild(moduleSummary);
 
       moduleDetails.appendChild(moduleRegularContainer);
