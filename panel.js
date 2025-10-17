@@ -186,3 +186,18 @@ import('/acorn.mjs').then(acorn => {
     }
   });
 });
+
+const searchInput = document.getElementById('search-input');
+searchInput.addEventListener('input', () => {
+    const query = searchInput.value.toLowerCase();
+    const allInvocations = document.querySelectorAll('#regular-invocations-container details, #material-invocations-container details');
+    
+    allInvocations.forEach(invocation => {
+        const content = invocation.textContent.toLowerCase();
+        if (content.includes(query)) {
+            invocation.style.display = '';
+        } else {
+            invocation.style.display = 'none';
+        }
+    });
+});
