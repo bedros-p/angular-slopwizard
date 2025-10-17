@@ -61,172 +61,179 @@ function getComponentInfo(node) {
 }
 
 async function loadAndProcessModules(bootstrapResource) {
-    const loadedModuleContents = []; // New array to store loaded module contents
+  const loadedModuleContents = []; // New array to store loaded module contents
 
-    if (!bootstrapResource) {
-        console.log("No /m=_b resource found. Can't proceed with module loading.");
-        return loadedModuleContents; // Return empty array if no bootstrap resource
+  if (!bootstrapResource) {
+    console.log("No /m=_b resource found. Can't proceed with module loading.");
+    return loadedModuleContents; // Return empty array if no bootstrap resource
+  }
+
+  const url = new URL(bootstrapResource.url);
+  const pathSegments = url.pathname.split('/').filter(s => s);
+
+  const preservedSegmentPrefixes = ['k=', 'am=', 'rs='];
+  const baseSegments = pathSegments.filter(segment => {
+    if (segment.includes('=')) {
+      return preservedSegmentPrefixes.some(p => segment.startsWith(p));
     }
+    return true;
+  });
 
-    const url = new URL(bootstrapResource.url);
-    const pathSegments = url.pathname.split('/').filter(s => s);
-    
-    const preservedSegmentPrefixes = ['k=', 'am=', 'rs='];
-    const baseSegments = pathSegments.filter(segment => {
-        if (segment.includes('=')) {
-            return preservedSegmentPrefixes.some(p => segment.startsWith(p));
+  const moduleManagerSegments = [...baseSegments];
+  const amIndex = moduleManagerSegments.findIndex(s => s.startsWith('am='));
+  if (amIndex !== -1) {
+    moduleManagerSegments.splice(amIndex + 1, 0, 'dg=0');
+  }
+
+  url.pathname = '/' + moduleManagerSegments.join('/');
+  const moduleManagerUrl = url.toString();
+
+  console.log("Constructed Module Manager URL:", moduleManagerUrl);
+
+  try {
+    const scriptContent = await new Promise((resolve, reject) => {
+      chrome.devtools.inspectedWindow.eval(`fetch('${moduleManagerUrl}').then(response => response.text()).then(text => { window.__launchcontrol_temp = text; })`, { promise: true }, (result, isException) => {
+        if (isException) {
+          reject(isException);
+        } else {
+          chrome.devtools.inspectedWindow.eval(`window.__launchcontrol_temp`, (content, isException) => {
+            if (isException || !content) {
+              reject(isException || "Empty content");
+            } else {
+              resolve(content);
+            }
+          });
         }
-        return true;
+      });
     });
 
-    const moduleManagerSegments = [...baseSegments];
-    const amIndex = moduleManagerSegments.findIndex(s => s.startsWith('am='));
-    if (amIndex !== -1) {
-        moduleManagerSegments.splice(amIndex + 1, 0, 'dg=0');
-    }
+    const match = scriptContent.match(/_._ModuleManager_initialize\s*\(\s*''\s*,\s*(\[.*?\])/);
+    if (match && match[1]) {
+      let moduleList;
+      try {
+        moduleList = JSON.parse(match[1].replace(/'/g, '"'));
+        console.log("Found Module List:", moduleList);
 
-    url.pathname = '/' + moduleManagerSegments.join('/');
-    const moduleManagerUrl = url.toString();
-
-    console.log("Constructed Module Manager URL:", moduleManagerUrl);
-
-    try {
-        const scriptContent = await new Promise((resolve, reject) => {
-            chrome.devtools.inspectedWindow.eval(`fetch('${moduleManagerUrl}').then(response => response.text()).then(text => { window.__launchcontrol_temp = text; })`, { promise: true }, (result, isException) => {
-                if (isException) {
-                    reject(isException);
-                } else {
-                    chrome.devtools.inspectedWindow.eval(`window.__launchcontrol_temp`, (content, isException) => {
-                        if (isException || !content) {
-                            reject(isException || "Empty content");
-                        } else {
-                            resolve(content);
-                        }
-                    });
-                }
-            });
-        });
-
-        const match = scriptContent.match(/_._ModuleManager_initialize\s*\(\s*''\s*,\s*(\[.*?\])/);
-        if (match && match[1]) {
-            let moduleList;
-            try {
-                moduleList = JSON.parse(match[1].replace(/'/g, '"'));
-                console.log("Found Module List:", moduleList);
-
-                let modulesToLoad = moduleList.length;
-                if (modulesToLoad === 0) {
-                    return loadedModuleContents; // Return if no modules to load
-                }
-
-                // Fetch all modules concurrently and store their content
-                await Promise.all(moduleList.map(async moduleId => {
-                    const moduleUrl = new URL(bootstrapResource.url);
-                    const moduleSegments = [...baseSegments, `m=${moduleId}`];
-                    moduleUrl.pathname = '/' + moduleSegments.join('/');
-                    const fullModuleUrl = moduleUrl.toString();
-
-                                        try {
-
-                                                                    const moduleScriptContent = await new Promise((resolveModule, rejectModule) => {
-
-                                                                        console.log("Fetching module URL:", fullModuleUrl); // Log the URL
-
-                                                                        chrome.devtools.inspectedWindow.eval(`fetch('${fullModuleUrl}').then(response => response.text())`, { promise: true }, (result, isException) => {
-
-                                                                            console.log("Eval result for module", fullModuleUrl, ":", result ? "Content received" : "Empty content", "isException:", isException); // Log eval result
-
-                                                                            if (isException) {
-
-                                                                                rejectModule(isException);
-
-                                                                            } else if (!result) {
-
-                                                                                rejectModule("Empty content from fetch");
-
-                                                                            } else {
-
-                                                                                resolveModule(result);
-
-                                                                            }
-
-                                                                        });
-
-                                                                    });
-
-                                            loadedModuleContents.push({ url: fullModuleUrl, content: moduleScriptContent });
-
-                                        } catch (e) {
-
-                                            console.error(`Error fetching module ${moduleId} from ${fullModuleUrl}:`, e); // Log URL in error
-
-                                        }
-                }));
-
-            } catch (e) {
-                console.error("Error parsing moduleList:", e);
-            }
-        } else {
-            console.error("Could not find moduleList in module manager script.");
+        let modulesToLoad = moduleList.length;
+        if (modulesToLoad === 0) {
+          return loadedModuleContents; // Return if no modules to load
         }
-    } catch (e) {
-        console.error("Error fetching module manager script:", e);
+
+        // Fetch all modules concurrently and store their content
+        await Promise.all(moduleList.map(async moduleId => {
+          const moduleUrl = new URL(bootstrapResource.url);
+          const moduleSegments = [...baseSegments, `m=${moduleId}`];
+          moduleUrl.pathname = '/' + moduleSegments.join('/');
+          const fullModuleUrl = moduleUrl.toString();
+
+          try {
+            const moduleScriptContent = await new Promise((resolveModule, rejectModule) => {
+              console.log("Fetching module URL:", fullModuleUrl); // Log the URL
+              chrome.devtools.inspectedWindow.eval(`fetch('${fullModuleUrl}').then(response => response.text())`, { promise: true }, (result, isException) => {
+                console.log("Eval result for module", fullModuleUrl, ":", result ? "Content received" : "Empty content", "isException:", isException); // Log eval result
+                if (isException) {
+                  rejectModule(isException);
+                } else if (!result) {
+                  rejectModule("Empty content from fetch");
+                } else {
+                  resolveModule(result);
+                }
+              });
+            });
+            loadedModuleContents.push({ url: fullModuleUrl, content: moduleScriptContent });
+          } catch (e) {
+            console.error(`Error fetching module ${moduleId} from ${fullModuleUrl}:`, e); // Log URL in error
+          }
+        }));
+
+      } catch (e) {
+        console.error("Error parsing moduleList:", e);
+      }
+    } else {
+      console.error("Could not find moduleList in module manager script.");
     }
-    return loadedModuleContents; // Return the collected module contents
+  } catch (e) {
+    console.error("Error fetching module manager script:", e);
+  }
+  return loadedModuleContents; // Return the collected module contents
 }
 
 async function processJavaScriptResources(resources, acorn, additionalModuleContents) {
-    const initialJsFiles = resources.filter(file => file.type === 'script');
-    const allFilesToProcess = [...initialJsFiles, ...additionalModuleContents.map(module => ({ url: module.url, content: module.content }))];
-    const fileContents = [];
-    const callees = new Set();
-    let filesProcessed = 0;
+  const initialJsFiles = resources.filter(file => file.type === 'script');
+  const allFilesToProcess = [...initialJsFiles, ...additionalModuleContents.map(module => ({ url: module.url, content: module.content }))];
+  const fileContents = [];
+  const callees = new Set();
+  let filesProcessed = 0;
 
-    await Promise.all(allFilesToProcess.map(file => {
-        return new Promise(resolve => {
-            // If the file already has content (from additionalModuleContents), use it directly
-            if (file.content) {
-                fileContents.push({url: file.url, content: file.content});
-                try {
-                    const ast = acorn.parse(file.content, {ecmaVersion: 2020});
-                    traverse(ast, (node) => {
-                        if (isAngularComponent(node)) {
-                            const componentInfo = getComponentInfo(node);
-                            if (componentInfo.callee) {
-                                callees.add(componentInfo.callee);
-                            }
-                        }
-                    });
-                } catch (e) {
-                    console.error('Error parsing file:', file.url, e);
-                }
-                filesProcessed++;
-                resolve();
-            } else { // Otherwise, get content from resource
-                file.getContent((content, encoding) => {
-                    if (content) {
-                        fileContents.push({url: file.url, content: content});
-                        try {
-                            const ast = acorn.parse(content, {ecmaVersion: 2020});
-                            traverse(ast, (node) => {
-                                if (isAngularComponent(node)) {
-                                    const componentInfo = getComponentInfo(node);
-                                    if (componentInfo.callee) {
-                                        callees.add(componentInfo.callee);
-                                    }
-                                }
-                            });
-                        } catch (e) {
-                            console.error('Error parsing file:', file.url, e);
-                        }
-                    }
-                    filesProcessed++;
-                    resolve();
-                });
+  await Promise.all(allFilesToProcess.map(file => {
+    return new Promise(resolve => {
+      // If the file already has content (from additionalModuleContents), use it directly
+      if (file.content) {
+        // Remove 'use strict' directives that can cause Acorn to throw errors
+        const cleanedContent = file.content.replace(/['|"]use strict['|"];/g, '');
+
+        // Log the first 10 lines of the cleaned content for debugging
+        const lines = cleanedContent.split('\n');
+        console.log(`Content of ${file.url} before parsing (length: ${cleanedContent.length}, first 10 lines):\n${lines.slice(0, 10).join('\n')}`);
+
+        fileContents.push({ url: file.url, content: cleanedContent });
+        try {
+          const ast = acorn.parse(cleanedContent, { ecmaVersion: 2022 });
+          traverse(ast, (node) => {
+            if (isAngularComponent(node)) {
+              const componentInfo = getComponentInfo(node);
+              if (componentInfo.callee) {
+                callees.add(componentInfo.callee);
+              }
             }
+          });
+        } catch (e) {
+          if (e instanceof SyntaxError) {
+            const lines = cleanedContent.split('\n');
+            console.error(`Error parsing file: ${file.url} ${e.message}. Problematic content (first 10 lines):\n${lines.slice(0, 10).join('\n')}`, e);
+          } else {
+            console.error('Error parsing file:', file.url, e);
+          }
+        }
+        filesProcessed++;
+        resolve();
+      } else { // Otherwise, get content from resource
+        file.getContent((content, encoding) => {
+          if (content) {
+            // Remove 'use strict' directives that can cause Acorn to throw errors
+            const cleanedContent = content.replace(/['|"]use strict['|"];/g, '');
+
+            // Log the first 10 lines of the cleaned content for debugging
+            const lines = cleanedContent.split('\n');
+            console.log(`Content of ${file.url} before parsing (length: ${cleanedContent.length}, first 10 lines):\n${lines.slice(0, 10).join('\n')}`);
+
+            fileContents.push({ url: file.url, content: cleanedContent });
+            try {
+              const ast = acorn.parse(cleanedContent, { ecmaVersion: 2022 });
+              traverse(ast, (node) => {
+                if (isAngularComponent(node)) {
+                  const componentInfo = getComponentInfo(node);
+                  if (componentInfo.callee) {
+                    callees.add(componentInfo.callee);
+                  }
+                }
+              });
+            } catch (e) {
+              if (e instanceof SyntaxError) {
+                const lines = cleanedContent.split('\n');
+                console.error(`Error parsing file: ${file.url} ${e.message}. Problematic content (first 10 lines):\n${lines.slice(0, 10).join('\n')}`, e);
+              } else {
+                console.error('Error parsing file:', file.url, e);
+              }
+            }
+          }
+          filesProcessed++;
+          resolve();
         });
-    }));
-    return { fileContents, callees };
+      }
+    });
+  }));
+  return { fileContents, callees };
 }
 
 function findInvocations(fileContents, callees, acorn) {
@@ -234,7 +241,9 @@ function findInvocations(fileContents, callees, acorn) {
   const materialContainer = document.getElementById('material-invocations-container');
   fileContents.forEach(file => {
     try {
-      const ast = acorn.parse(file.content, {ecmaVersion: 2020, locations: true});
+      // Log the length of file.content before parsing in findInvocations
+      console.log(`Content of ${file.url} in findInvocations before parsing (length: ${file.content.length})`);
+      const ast = acorn.parse(file.content, { ecmaVersion: 2022, locations: true });
       traverse(ast, (node, parent) => {
         if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression') {
           const calleeName = `${node.callee.object.name}.${node.callee.property.name}`;
@@ -243,22 +252,22 @@ function findInvocations(fileContents, callees, acorn) {
             let isMaterial = false;
             const firstArg = node.arguments[0];
             if (firstArg && firstArg.type === 'ObjectExpression') {
-              let idProperty = firstArg.properties.find(p => 
-                p.value.type === 'ArrayExpression' && 
+              let idProperty = firstArg.properties.find(p =>
+                p.value.type === 'ArrayExpression' &&
                 p.value.elements.every(e => e.type == 'ArrayExpression') // e.type === 'Literal' && typeof e.value === 'string')
               )
-              
+
               if (idProperty) {
                 const idValues = idProperty.value.elements[0].elements.map(e => e.value).join(', ');
                 title = `${idValues}`;
                 if (title.startsWith('mat-')) {
-                    isMaterial = true;
+                  isMaterial = true;
                 }
               }
             }
 
             if (!title) {
-                title = `Found invocation of ${calleeName} in ${file.url} at line ${node.loc.start.line}`;
+              title = `Found invocation of ${calleeName} in ${file.url} at line ${node.loc.start.line}`;
             }
 
             const code = file.content.substring(node.start, node.end);
@@ -267,34 +276,34 @@ function findInvocations(fileContents, callees, acorn) {
             const details = document.createElement('details');
             const summary = document.createElement('summary');
             summary.style.display = 'flex';
-            
+
             let assignmentVar;
             if (parent && parent.type === 'AssignmentExpression' && parent.right === node) {
-                if (parent.left.type === 'Identifier') {
-                    assignmentVar = parent.left.name;
-                } else {
-                    assignmentVar = file.content.substring(parent.left.start, parent.left.end);
-                }
+              if (parent.left.type === 'Identifier') {
+                assignmentVar = parent.left.name;
+              } else {
+                assignmentVar = file.content.substring(parent.left.start, parent.left.end);
+              }
 
-                const parts = assignmentVar.split('.');
-                if (parts.length > 1) {
-                    parts.pop();
-                    assignmentVar = parts.join('.');
-                }
+              const parts = assignmentVar.split('.');
+              if (parts.length > 1) {
+                parts.pop();
+                assignmentVar = parts.join('.');
+              }
             }
 
             const titleSpan = document.createElement('span');
             titleSpan.textContent = title;
 
             if (assignmentVar) {
-                const varSpan = document.createElement('span');
-                varSpan.textContent = assignmentVar;
-                varSpan.style.minWidth = '150px';
-                varSpan.style.flexShrink = '0';
-                
-                summary.appendChild(varSpan);
+              const varSpan = document.createElement('span');
+              varSpan.textContent = assignmentVar;
+              varSpan.style.minWidth = '150px';
+              varSpan.style.flexShrink = '0';
+
+              summary.appendChild(varSpan);
             }
-            
+
             summary.appendChild(titleSpan);
 
             const pre = document.createElement('pre');
@@ -305,11 +314,11 @@ function findInvocations(fileContents, callees, acorn) {
             pre.appendChild(codeEl);
             details.appendChild(summary);
             details.appendChild(pre);
-            
+
             if (isMaterial) {
-                materialContainer.appendChild(details);
+              materialContainer.appendChild(details);
             } else {
-                regularContainer.appendChild(details);
+              regularContainer.appendChild(details);
             }
 
             hljs.highlightElement(codeEl);
@@ -317,7 +326,12 @@ function findInvocations(fileContents, callees, acorn) {
         }
       });
     } catch (e) {
-      console.error('Error parsing file for invocations:', file.url, e);
+      if (e instanceof SyntaxError) {
+        const lines = file.content.split('\n');
+        console.error(`Error parsing file for invocations: ${file.url} ${e.message}. Problematic content (first 10 lines):\n${lines.slice(0, 10).join('\n')}`, e);
+      } else {
+        console.error('Error parsing file for invocations:', file.url, e);
+      }
     }
   });
 }
@@ -339,15 +353,15 @@ import('/acorn.mjs').then(acorn => {
 
 const searchInput = document.getElementById('search-input');
 searchInput.addEventListener('input', () => {
-    const query = searchInput.value.toLowerCase();
-    const allInvocations = document.querySelectorAll('#regular-invocations-container details, #material-invocations-container details');
-    
-    allInvocations.forEach(invocation => {
-        const content = invocation.textContent.toLowerCase();
-        if (content.includes(query)) {
-            invocation.style.display = '';
-        } else {
-            invocation.style.display = 'none';
-        }
-    });
+  const query = searchInput.value.toLowerCase();
+  const allInvocations = document.querySelectorAll('#regular-invocations-container details, #material-invocations-container details');
+
+  allInvocations.forEach(invocation => {
+    const content = invocation.textContent.toLowerCase();
+    if (content.includes(query)) {
+      invocation.style.display = '';
+    } else {
+      invocation.style.display = 'none';
+    }
+  });
 });
