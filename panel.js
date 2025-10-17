@@ -61,9 +61,11 @@ function getComponentInfo(node) {
 }
 
 async function loadAndProcessModules(bootstrapResource) {
+    const loadedModuleContents = []; // New array to store loaded module contents
+
     if (!bootstrapResource) {
         console.log("No /m=_b resource found. Can't proceed with module loading.");
-        return;
+        return loadedModuleContents; // Return empty array if no bootstrap resource
     }
 
     const url = new URL(bootstrapResource.url);
@@ -114,30 +116,53 @@ async function loadAndProcessModules(bootstrapResource) {
 
                 let modulesToLoad = moduleList.length;
                 if (modulesToLoad === 0) {
-                    return;
+                    return loadedModuleContents; // Return if no modules to load
                 }
 
-                let modulesLoaded = 0;
-                const loadedModuleUrls = new Set();
-                const resourceAddedListener = (resource) => {
-                    if (resource.type === 'script' && resource.url.includes('/m=') && !resource.url.includes('/m=_b') && !loadedModuleUrls.has(resource.url)) {
-                        loadedModuleUrls.add(resource.url);
-                        modulesLoaded++;
-                        if (modulesLoaded >= modulesToLoad) {
-                            console.log("All modules loaded.");
-                            chrome.devtools.inspectedWindow.onResourceAdded.removeListener(resourceAddedListener);
-                        }
-                    }
-                };
-                chrome.devtools.inspectedWindow.onResourceAdded.addListener(resourceAddedListener);
-
-                moduleList.forEach(moduleId => {
+                // Fetch all modules concurrently and store their content
+                await Promise.all(moduleList.map(async moduleId => {
                     const moduleUrl = new URL(bootstrapResource.url);
                     const moduleSegments = [...baseSegments, `m=${moduleId}`];
                     moduleUrl.pathname = '/' + moduleSegments.join('/');
-                    
-                    chrome.devtools.inspectedWindow.eval(`fetch('${moduleUrl.toString()}')`);
-                });
+                    const fullModuleUrl = moduleUrl.toString();
+
+                                        try {
+
+                                                                    const moduleScriptContent = await new Promise((resolveModule, rejectModule) => {
+
+                                                                        console.log("Fetching module URL:", fullModuleUrl); // Log the URL
+
+                                                                        chrome.devtools.inspectedWindow.eval(`fetch('${fullModuleUrl}').then(response => response.text())`, { promise: true }, (result, isException) => {
+
+                                                                            console.log("Eval result for module", fullModuleUrl, ":", result ? "Content received" : "Empty content", "isException:", isException); // Log eval result
+
+                                                                            if (isException) {
+
+                                                                                rejectModule(isException);
+
+                                                                            } else if (!result) {
+
+                                                                                rejectModule("Empty content from fetch");
+
+                                                                            } else {
+
+                                                                                resolveModule(result);
+
+                                                                            }
+
+                                                                        });
+
+                                                                    });
+
+                                            loadedModuleContents.push({ url: fullModuleUrl, content: moduleScriptContent });
+
+                                        } catch (e) {
+
+                                            console.error(`Error fetching module ${moduleId} from ${fullModuleUrl}:`, e); // Log URL in error
+
+                                        }
+                }));
+
             } catch (e) {
                 console.error("Error parsing moduleList:", e);
             }
@@ -147,36 +172,58 @@ async function loadAndProcessModules(bootstrapResource) {
     } catch (e) {
         console.error("Error fetching module manager script:", e);
     }
+    return loadedModuleContents; // Return the collected module contents
 }
 
-async function processJavaScriptResources(resources, acorn) {
-    const jsFiles = resources.filter(file => file.type === 'script');
+async function processJavaScriptResources(resources, acorn, additionalModuleContents) {
+    const initialJsFiles = resources.filter(file => file.type === 'script');
+    const allFilesToProcess = [...initialJsFiles, ...additionalModuleContents.map(module => ({ url: module.url, content: module.content }))];
     const fileContents = [];
     const callees = new Set();
     let filesProcessed = 0;
 
-    await Promise.all(jsFiles.map(file => {
+    await Promise.all(allFilesToProcess.map(file => {
         return new Promise(resolve => {
-            file.getContent((content, encoding) => {
-                if (content) {
-                    fileContents.push({url: file.url, content: content});
-                    try {
-                        const ast = acorn.parse(content, {ecmaVersion: 2020});
-                        traverse(ast, (node) => {
-                            if (isAngularComponent(node)) {
-                                const componentInfo = getComponentInfo(node);
-                                if (componentInfo.callee) {
-                                    callees.add(componentInfo.callee);
-                                }
+            // If the file already has content (from additionalModuleContents), use it directly
+            if (file.content) {
+                fileContents.push({url: file.url, content: file.content});
+                try {
+                    const ast = acorn.parse(file.content, {ecmaVersion: 2020});
+                    traverse(ast, (node) => {
+                        if (isAngularComponent(node)) {
+                            const componentInfo = getComponentInfo(node);
+                            if (componentInfo.callee) {
+                                callees.add(componentInfo.callee);
                             }
-                        });
-                    } catch (e) {
-                        console.error('Error parsing file:', file.url, e);
-                    }
+                        }
+                    });
+                } catch (e) {
+                    console.error('Error parsing file:', file.url, e);
                 }
                 filesProcessed++;
                 resolve();
-            });
+            } else { // Otherwise, get content from resource
+                file.getContent((content, encoding) => {
+                    if (content) {
+                        fileContents.push({url: file.url, content: content});
+                        try {
+                            const ast = acorn.parse(content, {ecmaVersion: 2020});
+                            traverse(ast, (node) => {
+                                if (isAngularComponent(node)) {
+                                    const componentInfo = getComponentInfo(node);
+                                    if (componentInfo.callee) {
+                                        callees.add(componentInfo.callee);
+                                    }
+                                }
+                            });
+                        } catch (e) {
+                            console.error('Error parsing file:', file.url, e);
+                        }
+                    }
+                    filesProcessed++;
+                    resolve();
+                });
+            }
         });
     }));
     return { fileContents, callees };
@@ -280,9 +327,9 @@ import('/acorn.mjs').then(acorn => {
     chrome.devtools.inspectedWindow.getResources(async (resources) => {
       const bootstrapResource = resources.find(r => r.type === 'script' && r.url.includes('/m=_b'));
 
-      await loadAndProcessModules(bootstrapResource);
+      const loadedModuleContents = await loadAndProcessModules(bootstrapResource);
 
-      const { fileContents, callees } = await processJavaScriptResources(resources, acorn);
+      const { fileContents, callees } = await processJavaScriptResources(resources, acorn, loadedModuleContents);
       findInvocations(fileContents, callees, acorn);
     });
   }
