@@ -409,14 +409,44 @@ import('/acorn.mjs').then(acorn => {
 const searchInput = document.getElementById('search-input');
 searchInput.addEventListener('input', () => {
   const query = searchInput.value.toLowerCase();
-  const allInvocations = document.querySelectorAll('#regular-invocations-container details, #material-invocations-container details');
+  const allModuleDetails = document.querySelectorAll('#modules-container > details'); // Select module details directly
 
-  allInvocations.forEach(invocation => {
+  // First, hide all invocations and modules
+  document.querySelectorAll('#regular-invocations-container details, #material-invocations-container details, #modules-container details details').forEach(invocation => {
+    invocation.style.display = 'none';
+  });
+  allModuleDetails.forEach(moduleDetail => {
+    moduleDetail.style.display = 'none';
+  });
+
+  // Process regular and material invocations (not inside modules)
+  document.querySelectorAll('#regular-invocations-container details, #material-invocations-container details').forEach(invocation => {
     const content = invocation.textContent.toLowerCase();
     if (content.includes(query)) {
       invocation.style.display = '';
-    } else {
-      invocation.style.display = 'none';
     }
   });
+
+  // Process invocations inside modules
+  allModuleDetails.forEach(moduleDetail => {
+    let moduleHasVisibleInvocations = false;
+    moduleDetail.querySelectorAll('details').forEach(invocation => { // Select invocations within this module
+      const content = invocation.textContent.toLowerCase();
+      if (content.includes(query)) {
+        invocation.style.display = '';
+        moduleHasVisibleInvocations = true;
+      }
+    });
+
+    if (moduleHasVisibleInvocations) {
+      moduleDetail.style.display = ''; // Show the module if it has visible invocations
+    }
+  });
+
+  // If no query, show everything
+  if (query === '') {
+    document.querySelectorAll('#regular-invocations-container details, #material-invocations-container details, #modules-container details, #modules-container details details').forEach(el => {
+      el.style.display = '';
+    });
+  }
 });
