@@ -93,7 +93,8 @@ import('/acorn.mjs').then(acorn => {
     });
 
     function findInvocations() {
-      const container = document.getElementById('invocations-container');
+      const regularContainer = document.getElementById('regular-invocations-container');
+      const materialContainer = document.getElementById('material-invocations-container');
       fileContents.forEach(file => {
         try {
           const ast = acorn.parse(file.content, {ecmaVersion: 2020, locations: true});
@@ -102,6 +103,7 @@ import('/acorn.mjs').then(acorn => {
               const calleeName = `${node.callee.object.name}.${node.callee.property.name}`;
               if (callees.has(calleeName)) {
                 let title = `Found invocation of ${calleeName} in ${file.url} at line ${node.loc.start.line}`;
+                let isMaterial = false;
                 const firstArg = node.arguments[0];
                 if (firstArg && firstArg.type === 'ObjectExpression') {
                   let idProperty = firstArg.properties.find(p => 
@@ -114,6 +116,9 @@ import('/acorn.mjs').then(acorn => {
                     // const idName = idProperty.key.name;
                     const idValues = idProperty.value.elements[0].elements.map(e => e.value).join(', ');
                     title = `${idValues}`;
+                    if (title.startsWith('mat-')) {
+                        isMaterial = true;
+                    }
                   }
                 }
 
@@ -132,7 +137,12 @@ import('/acorn.mjs').then(acorn => {
                 pre.appendChild(codeEl);
                 details.appendChild(summary);
                 details.appendChild(pre);
-                container.appendChild(details);
+                
+                if (isMaterial) {
+                    materialContainer.appendChild(details);
+                } else {
+                    regularContainer.appendChild(details);
+                }
 
                 hljs.highlightElement(codeEl);
               }
