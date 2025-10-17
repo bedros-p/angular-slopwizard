@@ -103,6 +103,33 @@ import('/acorn.mjs').then(acorn => {
                 try {
                     moduleList = JSON.parse(match[1].replace(/'/g, '"'));
                     console.log("Found Module List:", moduleList);
+
+                    let modulesToLoad = moduleList.length;
+                    if (modulesToLoad === 0) {
+                        return;
+                    }
+
+                    let modulesLoaded = 0;
+                    const loadedModuleUrls = new Set();
+                    const resourceAddedListener = (resource) => {
+                        if (resource.type === 'script' && resource.url.includes('/m=') && !resource.url.includes('/m=_b') && !loadedModuleUrls.has(resource.url)) {
+                            loadedModuleUrls.add(resource.url);
+                            modulesLoaded++;
+                            if (modulesLoaded >= modulesToLoad) {
+                                console.log("All modules loaded.");
+                                chrome.devtools.inspectedWindow.onResourceAdded.removeListener(resourceAddedListener);
+                            }
+                        }
+                    };
+                    chrome.devtools.inspectedWindow.onResourceAdded.addListener(resourceAddedListener);
+
+                    moduleList.forEach(moduleId => {
+                        const moduleUrl = new URL(bootstrapResource.url);
+                        const moduleSegments = [...baseSegments, `m=${moduleId}`];
+                        moduleUrl.pathname = '/' + moduleSegments.join('/');
+                        
+                        chrome.devtools.inspectedWindow.eval(`fetch('${moduleUrl.toString()}')`);
+                    });
                 } catch (e) {
                     console.error("Error parsing moduleList:", e);
                 }
