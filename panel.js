@@ -69,22 +69,48 @@ import('/acorn.mjs').then(acorn => {
       const pathSegments = url.pathname.split('/').filter(s => s);
       
       const preservedSegmentPrefixes = ['k=', 'am=', 'rs='];
-      const preservedSegments = pathSegments.filter(segment => {
+      const baseSegments = pathSegments.filter(segment => {
           if (segment.includes('=')) {
               return preservedSegmentPrefixes.some(p => segment.startsWith(p));
           }
           return true;
       });
 
-      const amIndex = preservedSegments.findIndex(s => s.startsWith('am='));
+      const moduleManagerSegments = [...baseSegments];
+      const amIndex = moduleManagerSegments.findIndex(s => s.startsWith('am='));
       if (amIndex !== -1) {
-          preservedSegments.splice(amIndex + 1, 0, 'dg=0');
+          moduleManagerSegments.splice(amIndex + 1, 0, 'dg=0');
       }
-      
-      url.pathname = '/' + preservedSegments.join('/');
+
+
+      url.pathname = '/' + moduleManagerSegments.join('/');
       const moduleManagerUrl = url.toString();
-      
+
       console.log("Constructed Module Manager URL:", moduleManagerUrl);
+      chrome.devtools.inspectedWindow.eval(`fetch('${moduleManagerUrl}').then(response => response.text()).then(text => { window.__launchcontrol_temp = text; })`, { promise: true }, (result, isException) => {
+          if (isException) {
+              console.error("Error fetching module manager script:", isException);
+              return;
+          }
+          chrome.devtools.inspectedWindow.eval(`window.__launchcontrol_temp`, (content, isException) => {
+              if (isException || !content) {
+                  console.error("Error getting content from temp variable:", isException || "Empty content");
+                  return;
+              }
+              const match = content.match(/_._ModuleManager_initialize\s*\(\s*''\s*,\s*(\[.*?\])/);
+              if (match && match[1]) {
+                let moduleList;
+                try {
+                    moduleList = JSON.parse(match[1].replace(/'/g, '"'));
+                    console.log("Found Module List:", moduleList);
+                } catch (e) {
+                    console.error("Error parsing moduleList:", e);
+                }
+              } else {
+                console.error("Could not find moduleList in module manager script.");
+              }
+          });
+      });
     } else {
       console.log("No /m=_b resource found. Can't proceed with module loading.");
     }
