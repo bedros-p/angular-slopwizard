@@ -1,5 +1,5 @@
 chrome.devtools.panels.create(
-  "Magic Panel",
+  "LaunchControl",
   "icon.png",
   "panel.html",
   (panel) => {

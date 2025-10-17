@@ -1,14 +1,14 @@
-function traverse(node, callback) {
+function traverse(node, callback, parent = null) {
   if (!node) return;
-  callback(node);
+  callback(node, parent);
   for (const key in node) {
     if (node.hasOwnProperty(key)) {
       const child = node[key];
       if (typeof child === 'object' && child !== null) {
         if (Array.isArray(child)) {
-          child.forEach(c => traverse(c, callback));
+          child.forEach(c => traverse(c, callback, node));
         } else {
-          traverse(child, callback);
+          traverse(child, callback, node);
         }
       }
     }
@@ -98,11 +98,11 @@ import('/acorn.mjs').then(acorn => {
       fileContents.forEach(file => {
         try {
           const ast = acorn.parse(file.content, {ecmaVersion: 2020, locations: true});
-          traverse(ast, (node) => {
+          traverse(ast, (node, parent) => {
             if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression') {
               const calleeName = `${node.callee.object.name}.${node.callee.property.name}`;
               if (callees.has(calleeName)) {
-                let title = `Found invocation of ${calleeName} in ${file.url} at line ${node.loc.start.line}`;
+                let title;
                 let isMaterial = false;
                 const firstArg = node.arguments[0];
                 if (firstArg && firstArg.type === 'ObjectExpression') {
@@ -111,9 +111,7 @@ import('/acorn.mjs').then(acorn => {
                     p.value.elements.every(e => e.type == 'ArrayExpression') // e.type === 'Literal' && typeof e.value === 'string')
                   )
                   
-
                   if (idProperty) {
-                    // const idName = idProperty.key.name;
                     const idValues = idProperty.value.elements[0].elements.map(e => e.value).join(', ');
                     title = `${idValues}`;
                     if (title.startsWith('mat-')) {
@@ -122,12 +120,45 @@ import('/acorn.mjs').then(acorn => {
                   }
                 }
 
+                if (!title) {
+                    title = `Found invocation of ${calleeName} in ${file.url} at line ${node.loc.start.line}`;
+                }
+
                 const code = file.content.substring(node.start, node.end);
                 const formattedCode = js_beautify(code, { indent_size: 2 });
 
-                const details = document.createElement('details')
+                const details = document.createElement('details');
                 const summary = document.createElement('summary');
-                summary.textContent = title;
+                summary.style.display = 'flex';
+                
+                let assignmentVar;
+                if (parent && parent.type === 'AssignmentExpression' && parent.right === node) {
+                    if (parent.left.type === 'Identifier') {
+                        assignmentVar = parent.left.name;
+                    } else {
+                        assignmentVar = file.content.substring(parent.left.start, parent.left.end);
+                    }
+
+                    const parts = assignmentVar.split('.');
+                    if (parts.length > 1) {
+                        parts.pop();
+                        assignmentVar = parts.join('.');
+                    }
+                }
+
+                const titleSpan = document.createElement('span');
+                titleSpan.textContent = title;
+
+                if (assignmentVar) {
+                    const varSpan = document.createElement('span');
+                    varSpan.textContent = assignmentVar;
+                    varSpan.style.minWidth = '150px';
+                    varSpan.style.flexShrink = '0';
+                    
+                    summary.appendChild(varSpan);
+                }
+                
+                summary.appendChild(titleSpan);
 
                 const pre = document.createElement('pre');
                 const codeEl = document.createElement('code');
