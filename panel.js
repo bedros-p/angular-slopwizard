@@ -100,12 +100,28 @@ import('/acorn.mjs').then(acorn => {
             if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression') {
               const calleeName = `${node.callee.object.name}.${node.callee.property.name}`;
               if (callees.has(calleeName)) {
+                let title = `Found invocation of ${calleeName} in ${file.url} at line ${node.loc.start.line}`;
+                const firstArg = node.arguments[0];
+                if (firstArg && firstArg.type === 'ObjectExpression') {
+                  let idProperty = firstArg.properties.find(p => 
+                    p.value.type === 'ArrayExpression' && 
+                    p.value.elements.every(e => e.type == 'ArrayExpression') // e.type === 'Literal' && typeof e.value === 'string')
+                  )
+                  
+
+                  if (idProperty) {
+                    // const idName = idProperty.key.name;
+                    const idValues = idProperty.value.elements[0].elements.map(e => e.value).join(', ');
+                    title = `${idValues}`;
+                  }
+                }
+
                 const code = file.content.substring(node.start, node.end);
                 const formattedCode = js_beautify(code, { indent_size: 2 });
 
-                const details = document.createElement('details');
+                const details = document.createElement('details')
                 const summary = document.createElement('summary');
-                summary.textContent = `Found invocation of ${calleeName} in ${file.url} at line ${node.loc.start.line}`;
+                summary.textContent = title;
 
                 const pre = document.createElement('pre');
                 const codeEl = document.createElement('code');
