@@ -62,6 +62,33 @@ function getComponentInfo(node) {
 
 import('/acorn.mjs').then(acorn => {
   chrome.devtools.inspectedWindow.getResources((resources) => {
+    const bootstrapResource = resources.find(r => r.type === 'script' && r.url.includes('/m=_b'));
+
+    if (bootstrapResource) {
+      const url = new URL(bootstrapResource.url);
+      const pathSegments = url.pathname.split('/').filter(s => s);
+      
+      const preservedSegmentPrefixes = ['k=', 'am=', 'rs='];
+      const preservedSegments = pathSegments.filter(segment => {
+          if (segment.includes('=')) {
+              return preservedSegmentPrefixes.some(p => segment.startsWith(p));
+          }
+          return true;
+      });
+
+      const amIndex = preservedSegments.findIndex(s => s.startsWith('am='));
+      if (amIndex !== -1) {
+          preservedSegments.splice(amIndex + 1, 0, 'dg=0');
+      }
+      
+      url.pathname = '/' + preservedSegments.join('/');
+      const moduleManagerUrl = url.toString();
+      
+      console.log("Constructed Module Manager URL:", moduleManagerUrl);
+    } else {
+      console.log("No /m=_b resource found. Can't proceed with module loading.");
+    }
+
     const jsFiles = resources.filter(file => file.type === 'script');
     const fileContents = [];
     const callees = new Set();
