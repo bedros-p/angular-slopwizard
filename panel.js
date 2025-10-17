@@ -242,21 +242,24 @@ function findInvocations(fileContents, callees, acorn, moduleToContentMap) {
 
   // Process each module from the map
   for (const [moduleName, moduleContent] of moduleToContentMap.entries()) {
-    const moduleDetails = document.createElement('details');
-    const moduleSummary = document.createElement('summary');
-    moduleSummary.textContent = `Module: ${moduleName}`;
-    moduleDetails.appendChild(moduleSummary);
-
     const moduleRegularContainer = document.createElement('div');
     const moduleMaterialContainer = document.createElement('div');
-
-    moduleDetails.appendChild(moduleRegularContainer);
-    moduleDetails.appendChild(moduleMaterialContainer);
-    modulesContainer.appendChild(moduleDetails);
 
     const moduleFile = fileContents.find(file => file.url === `module://${moduleName}`);
     if (moduleFile) {
       processFilesForInvocations([moduleFile], callees, acorn, moduleRegularContainer, moduleMaterialContainer);
+    }
+
+    // Only add the module to the listing if it contains components
+    if (moduleRegularContainer.children.length > 0 || moduleMaterialContainer.children.length > 0) {
+      const moduleDetails = document.createElement('details');
+      const moduleSummary = document.createElement('summary');
+      moduleSummary.textContent = `Module: ${moduleName}`;
+      moduleDetails.appendChild(moduleSummary);
+
+      moduleDetails.appendChild(moduleRegularContainer);
+      moduleDetails.appendChild(moduleMaterialContainer);
+      modulesContainer.appendChild(moduleDetails);
     }
   }
 
