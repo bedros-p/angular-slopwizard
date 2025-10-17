@@ -211,12 +211,11 @@ async function processJavaScriptResources(resources, acorn, moduleToContentMap) 
 }
 
 function findInvocations(fileContents, callees, acorn, moduleToContentMap) {
+  // Remove the main regular and material containers from the DOM if they exist
   const mainRegularContainer = document.getElementById('regular-invocations-container');
+  if (mainRegularContainer) mainRegularContainer.remove();
   const mainMaterialContainer = document.getElementById('material-invocations-container');
-
-  // Clear existing content in main containers
-  mainRegularContainer.innerHTML = '';
-  mainMaterialContainer.innerHTML = '';
+  if (mainMaterialContainer) mainMaterialContainer.remove();
 
   // Create a container for all modules
   const modulesContainer = document.createElement('div');
@@ -230,71 +229,69 @@ function findInvocations(fileContents, callees, acorn, moduleToContentMap) {
     initialFilesSummary.textContent = 'Initial JavaScript Files';
     initialFilesDetails.appendChild(initialFilesSummary);
 
-    const initialRegularContainer = document.createElement('div');
-    const initialMaterialContainer = document.createElement('div');
+    const { regularInvocations, materialInvocations } = processFilesForInvocations(initialJsFiles, callees, acorn);
 
-    initialFilesDetails.appendChild(initialRegularContainer);
-    initialFilesDetails.appendChild(initialMaterialContainer);
-    modulesContainer.appendChild(initialFilesDetails);
+    regularInvocations.forEach(inv => initialFilesDetails.appendChild(inv));
+    materialInvocations.forEach(inv => initialFilesDetails.appendChild(inv));
 
-    processFilesForInvocations(initialJsFiles, callees, acorn, initialRegularContainer, initialMaterialContainer);
+    if (regularInvocations.length > 0 || materialInvocations.length > 0) {
+      modulesContainer.appendChild(initialFilesDetails);
+    }
   }
 
   // Process each module from the map
   for (const [moduleName, moduleContent] of moduleToContentMap.entries()) {
-    const moduleRegularContainer = document.createElement('div');
-    const moduleMaterialContainer = document.createElement('div');
-
     const moduleFile = fileContents.find(file => file.url === `module://${moduleName}`);
     if (moduleFile) {
-      processFilesForInvocations([moduleFile], callees, acorn, moduleRegularContainer, moduleMaterialContainer);
-    }
+      const { regularInvocations, materialInvocations } = processFilesForInvocations([moduleFile], callees, acorn);
 
-    // Only add the module to the listing if it contains components
-    if (moduleRegularContainer.children.length > 0 || moduleMaterialContainer.children.length > 0) {
-      const moduleDetails = document.createElement('details');
-      const moduleSummary = document.createElement('summary');
-      const totalComponents = moduleRegularContainer.children.length + moduleMaterialContainer.children.length;
-      let componentNames = [];
-      Array.from(moduleRegularContainer.children).forEach(child => {
-        const summarySpan = child.querySelector('summary span:last-child');
-        if (summarySpan) componentNames.push(summarySpan.textContent);
-      });
-      Array.from(moduleMaterialContainer.children).forEach(child => {
-        const summarySpan = child.querySelector('summary span:last-child');
-        if (summarySpan) componentNames.push(summarySpan.textContent);
-      });
+      // Only add the module to the listing if it contains components
+      if (regularInvocations.length > 0 || materialInvocations.length > 0) {
+        const moduleDetails = document.createElement('details');
+        const moduleSummary = document.createElement('summary');
 
-      const previewComponents = componentNames.slice(0, 3).join(', ') + (componentNames.length > 3 ? ', ...' : '');
-      moduleSummary.style.display = 'flex';
-      moduleSummary.style.justifyContent = 'space-between';
-      moduleSummary.style.alignItems = 'center';
+        const totalComponents = regularInvocations.length + materialInvocations.length;
+        let componentNames = [];
+        regularInvocations.concat(materialInvocations).forEach(inv => {
+          const summarySpan = inv.querySelector('summary span:last-child');
+          if (summarySpan) componentNames.push(summarySpan.textContent);
+        });
 
-      const moduleInfoSpan = document.createElement('span');
-      moduleInfoSpan.textContent = `Module: ${moduleName} [${totalComponents} components]`;
-      moduleSummary.appendChild(moduleInfoSpan);
+        moduleSummary.style.display = 'flex';
+        moduleSummary.style.justifyContent = 'space-between';
+        moduleSummary.style.alignItems = 'center';
 
-      const componentPreviewSpan = document.createElement('span');
-      const previewText = componentNames.join(', ');
-      componentPreviewSpan.textContent = previewText.length > 20 ? previewText.substring(0, 20) + '...' : previewText;
-      componentPreviewSpan.style.marginLeft = '10px'; // Add some spacing
-      componentPreviewSpan.style.fontStyle = 'italic';
-      componentPreviewSpan.style.color = '#888';
-      moduleSummary.appendChild(componentPreviewSpan);
-      moduleDetails.appendChild(moduleSummary);
+        const moduleInfoSpan = document.createElement('span');
+        moduleInfoSpan.textContent = `Module: ${moduleName} [${totalComponents} components]`;
+        moduleSummary.appendChild(moduleInfoSpan);
 
-      moduleDetails.appendChild(moduleRegularContainer);
-      moduleDetails.appendChild(moduleMaterialContainer);
-      modulesContainer.appendChild(moduleDetails);
+        const componentPreviewSpan = document.createElement('span');
+        const previewText = componentNames.join(', ');
+        componentPreviewSpan.textContent = previewText.length > 20 ? previewText.substring(0, 20) + '...' : previewText;
+        componentPreviewSpan.style.marginLeft = '10px'; // Add some spacing
+        componentPreviewSpan.style.fontStyle = 'italic';
+        componentPreviewSpan.style.color = '#888';
+        moduleSummary.appendChild(componentPreviewSpan);
+
+        moduleDetails.appendChild(moduleSummary);
+
+        regularInvocations.forEach(inv => moduleDetails.appendChild(inv));
+        materialInvocations.forEach(inv => moduleDetails.appendChild(inv));
+
+        modulesContainer.appendChild(moduleDetails);
+      }
     }
   }
 
   // Append the new modules container to the body or a specific parent
   // For now, let's append it after the main material container
-  mainMaterialContainer.parentNode.insertBefore(modulesContainer, mainMaterialContainer.nextSibling);
+  document.body.appendChild(modulesContainer);
 }
 
-function processFilesForInvocations(files, callees, acorn, regularContainer, materialContainer) {
+function processFilesForInvocations(files, callees, acorn) {
+  const regularInvocations = [];
+  const materialInvocations = [];
+
   files.forEach(file => {
     try {
       console.log(`Content of ${file.url} in findInvocations before parsing (length: ${file.content.length})`);
@@ -371,9 +368,9 @@ function processFilesForInvocations(files, callees, acorn, regularContainer, mat
             details.appendChild(pre);
 
             if (isMaterial) {
-              materialContainer.appendChild(details);
+              materialInvocations.push(details);
             } else {
-              regularContainer.appendChild(details);
+              regularInvocations.push(details);
             }
 
             hljs.highlightElement(codeEl);
@@ -389,6 +386,7 @@ function processFilesForInvocations(files, callees, acorn, regularContainer, mat
       }
     }
   });
+  return { regularInvocations, materialInvocations };
 }
 
 import('/acorn.mjs').then(acorn => {
