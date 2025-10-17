@@ -22,11 +22,12 @@ function isAngularComponent(node) {
       const firstArg = callExpression.arguments[0];
       if (firstArg.type === 'ObjectExpression') {
         const properties = firstArg.properties;
-        const wbProperty = properties.find(p => p.key.name === 'Wb');
-        if (wbProperty && wbProperty.value.type === 'ArrayExpression') {
-          const elements = wbProperty.value.elements;
-          if (elements.length === 1 && elements[0].type === 'Literal' && elements[0].value === 'emptyRouterOutlet') {
-            return true;
+        for (const prop of properties) {
+          if (prop.value.type === 'ArrayExpression') {
+            const elements = prop.value.elements;
+            if (elements.length === 1 && elements[0].type === 'Literal' && elements[0].value === 'emptyRouterOutlet') {
+              return true;
+            }
           }
         }
       }
