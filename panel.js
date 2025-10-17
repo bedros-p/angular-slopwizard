@@ -61,11 +61,11 @@ function getComponentInfo(node) {
 }
 
 async function loadAndProcessModules(bootstrapResource) {
-  const loadedModuleContents = []; // New array to store loaded module contents
+  const moduleToContentMap = new Map();
 
   if (!bootstrapResource) {
     console.log("No /m=_b resource found. Can't proceed with module loading.");
-    return loadedModuleContents; // Return empty array if no bootstrap resource
+    return moduleToContentMap;
   }
 
   const url = new URL(bootstrapResource.url);
@@ -82,7 +82,7 @@ async function loadAndProcessModules(bootstrapResource) {
   const moduleManagerSegments = [...baseSegments];
   const amIndex = moduleManagerSegments.findIndex(s => s.startsWith('am='));
   if (amIndex !== -1) {
-    moduleManagerSegments.splice(amIndex + 1, 0, 'dg=0');
+    moduleManagerSegments.splice(amIndex + 1, 0, 'dg=0/im=1/dti=1');
   }
 
   url.pathname = '/' + moduleManagerSegments.join('/');
@@ -107,68 +107,40 @@ async function loadAndProcessModules(bootstrapResource) {
       });
     });
 
-    const match = scriptContent.match(/_._ModuleManager_initialize\s*\(\s*''\s*,\s*(\[.*?\])/);
-    if (match && match[1]) {
-      let moduleList;
-      try {
-        moduleList = JSON.parse(match[1].replace(/'/g, '"'));
-        console.log("Found Module List:", moduleList);
-
-        let modulesToLoad = moduleList.length;
-        if (modulesToLoad === 0) {
-          return loadedModuleContents; // Return if no modules to load
-        }
-
-        // Fetch all modules concurrently and store their content
-        await Promise.all(moduleList.map(async moduleId => {
-          const moduleUrl = new URL(bootstrapResource.url);
-          const moduleSegments = [...baseSegments, `m=${moduleId}`];
-          moduleUrl.pathname = '/' + moduleSegments.join('/');
-          const fullModuleUrl = moduleUrl.toString();
-
-          try {
-            const moduleScriptContent = await new Promise((resolveModule, rejectModule) => {
-              console.log("Fetching module URL:", fullModuleUrl); // Log the URL
-              chrome.devtools.inspectedWindow.eval(`fetch('${fullModuleUrl}').then(response => response.text())`, { promise: true }, (result, isException) => {
-                console.log("Eval result for module", fullModuleUrl, ":", result ? "Content received" : "Empty content", "isException:", isException); // Log eval result
-                if (isException) {
-                  rejectModule(isException);
-                } else if (!result) {
-                  rejectModule("Empty content from fetch");
-                } else {
-                  resolveModule(result);
-                }
-              });
-            });
-            loadedModuleContents.push({ url: fullModuleUrl, content: moduleScriptContent });
-          } catch (e) {
-            console.error(`Error fetching module ${moduleId} from ${fullModuleUrl}:`, e); // Log URL in error
-          }
-        }));
-
-      } catch (e) {
-        console.error("Error parsing moduleList:", e);
-      }
-    } else {
-      console.error("Could not find moduleList in module manager script.");
+    // Parse scriptContent to extract module codes
+    const moduleRegex = /\/\*_M:([a-zA-Z0-9_]+)\*\/([\s\S]*?)(?=\/\*\_M:[a-zA-Z0-9_]+\*\/|$)/g;
+    let match;
+    while ((match = moduleRegex.exec(scriptContent)) !== null) {
+      const moduleName = match[1];
+      const moduleCode = match[2].trim();
+      moduleToContentMap.set(moduleName, moduleCode);
     }
+    console.log("Populated moduleToContentMap:", moduleToContentMap);
+
   } catch (e) {
-    console.error("Error fetching module manager script:", e);
+    console.error("Error fetching or parsing module manager script:", e);
   }
-  return loadedModuleContents; // Return the collected module contents
+  return moduleToContentMap;
 }
 
-async function processJavaScriptResources(resources, acorn, additionalModuleContents) {
-  const initialJsFiles = resources.filter(file => file.type === 'script');
-  const allFilesToProcess = [...initialJsFiles, ...additionalModuleContents.map(module => ({ url: module.url, content: module.content }))];
+async function processJavaScriptResources(resources, acorn, moduleToContentMap) {
+  const initialJsFiles = resources.filter(file => file.type === 'script' && !file.url.startsWith('chrome-extension://'));
+  const allFilesToProcess = [...initialJsFiles];
+
+  // Add modules from moduleToContentMap to allFilesToProcess
+  for (const [moduleName, moduleContent] of moduleToContentMap.entries()) {
+    allFilesToProcess.push({ url: `module://${moduleName}`, content: moduleContent });
+  }
+
   const fileContents = [];
   const callees = new Set();
   let filesProcessed = 0;
 
   await Promise.all(allFilesToProcess.map(file => {
     return new Promise(resolve => {
-      // If the file already has content (from additionalModuleContents), use it directly
-      if (file.content) {
+      // If the file already has content (from moduleToContentMap or initialJsFiles with content),
+      // use it directly.
+      if (file.content != undefined) {
         // Remove 'use strict' directives that can cause Acorn to throw errors
         const cleanedContent = file.content.replace(/['|"]use strict['|"];/g, '');
 
@@ -198,50 +170,104 @@ async function processJavaScriptResources(resources, acorn, additionalModuleCont
         filesProcessed++;
         resolve();
       } else { // Otherwise, get content from resource
-        file.getContent((content, encoding) => {
-          if (content) {
-            // Remove 'use strict' directives that can cause Acorn to throw errors
-            const cleanedContent = content.replace(/['|"]use strict['|"];/g, '');
-
-            // Log the first 10 lines of the cleaned content for debugging
-            const lines = cleanedContent.split('\n');
-            console.log(`Content of ${file.url} before parsing (length: ${cleanedContent.length}, first 10 lines):\n${lines.slice(0, 10).join('\n')}`);
-
-            fileContents.push({ url: file.url, content: cleanedContent });
-            try {
-              const ast = acorn.parse(cleanedContent, { ecmaVersion: 2022 });
-              traverse(ast, (node) => {
-                if (isAngularComponent(node)) {
-                  const componentInfo = getComponentInfo(node);
-                  if (componentInfo.callee) {
-                    callees.add(componentInfo.callee);
+        try {
+          file.getContent((content, encoding) => {
+            if (content) {
+              // Remove 'use strict' directives that can cause Acorn to throw errors
+              const cleanedContent = content.replace(/['|"]use strict['|"];/g, '');
+              // Log the first 10 lines of the cleaned content for debugging
+              const lines = cleanedContent.split('\n');
+              console.log(`Content of ${file.url} before parsing (length: ${cleanedContent.length}, first 10 lines):\n${lines.slice(0, 10).join('\n')}`);
+              fileContents.push({ url: file.url, content: cleanedContent });
+              try {
+                const ast = acorn.parse(cleanedContent, { ecmaVersion: 2022 });
+                traverse(ast, (node) => {
+                  if (isAngularComponent(node)) {
+                    const componentInfo = getComponentInfo(node);
+                    if (componentInfo.callee) {
+                      callees.add(componentInfo.callee);
+                    }
                   }
+                });
+              } catch (e) {
+                if (e instanceof SyntaxError) {
+                  const lines = cleanedContent.split('\n');
+                  console.error(`Error parsing file: ${file.url} ${e.message}. Problematic content (first 10 lines):\n${lines.slice(0, 10).join('\n')}`, e);
+                } else {
+                  console.error('Error parsing file:', file.url, e);
                 }
-              });
-            } catch (e) {
-              if (e instanceof SyntaxError) {
-                const lines = cleanedContent.split('\n');
-                console.error(`Error parsing file: ${file.url} ${e.message}. Problematic content (first 10 lines):\n${lines.slice(0, 10).join('\n')}`, e);
-              } else {
-                console.error('Error parsing file:', file.url, e);
               }
             }
-          }
-          filesProcessed++;
-          resolve();
-        });
+            filesProcessed++;
+            resolve();
+          });
+        } catch {
+          console.error(file)
+        }
       }
     });
   }));
   return { fileContents, callees };
 }
 
-function findInvocations(fileContents, callees, acorn) {
-  const regularContainer = document.getElementById('regular-invocations-container');
-  const materialContainer = document.getElementById('material-invocations-container');
-  fileContents.forEach(file => {
+function findInvocations(fileContents, callees, acorn, moduleToContentMap) {
+  const mainRegularContainer = document.getElementById('regular-invocations-container');
+  const mainMaterialContainer = document.getElementById('material-invocations-container');
+
+  // Clear existing content in main containers
+  mainRegularContainer.innerHTML = '';
+  mainMaterialContainer.innerHTML = '';
+
+  // Create a container for all modules
+  const modulesContainer = document.createElement('div');
+  modulesContainer.id = 'modules-container';
+
+  // Process initial JS files (not part of modules)
+  const initialJsFiles = fileContents.filter(file => !file.url.startsWith('module://'));
+  if (initialJsFiles.length > 0) {
+    const initialFilesDetails = document.createElement('details');
+    const initialFilesSummary = document.createElement('summary');
+    initialFilesSummary.textContent = 'Initial JavaScript Files';
+    initialFilesDetails.appendChild(initialFilesSummary);
+
+    const initialRegularContainer = document.createElement('div');
+    const initialMaterialContainer = document.createElement('div');
+
+    initialFilesDetails.appendChild(initialRegularContainer);
+    initialFilesDetails.appendChild(initialMaterialContainer);
+    modulesContainer.appendChild(initialFilesDetails);
+
+    processFilesForInvocations(initialJsFiles, callees, acorn, initialRegularContainer, initialMaterialContainer);
+  }
+
+  // Process each module from the map
+  for (const [moduleName, moduleContent] of moduleToContentMap.entries()) {
+    const moduleDetails = document.createElement('details');
+    const moduleSummary = document.createElement('summary');
+    moduleSummary.textContent = `Module: ${moduleName}`;
+    moduleDetails.appendChild(moduleSummary);
+
+    const moduleRegularContainer = document.createElement('div');
+    const moduleMaterialContainer = document.createElement('div');
+
+    moduleDetails.appendChild(moduleRegularContainer);
+    moduleDetails.appendChild(moduleMaterialContainer);
+    modulesContainer.appendChild(moduleDetails);
+
+    const moduleFile = fileContents.find(file => file.url === `module://${moduleName}`);
+    if (moduleFile) {
+      processFilesForInvocations([moduleFile], callees, acorn, moduleRegularContainer, moduleMaterialContainer);
+    }
+  }
+
+  // Append the new modules container to the body or a specific parent
+  // For now, let's append it after the main material container
+  mainMaterialContainer.parentNode.insertBefore(modulesContainer, mainMaterialContainer.nextSibling);
+}
+
+function processFilesForInvocations(files, callees, acorn, regularContainer, materialContainer) {
+  files.forEach(file => {
     try {
-      // Log the length of file.content before parsing in findInvocations
       console.log(`Content of ${file.url} in findInvocations before parsing (length: ${file.content.length})`);
       const ast = acorn.parse(file.content, { ecmaVersion: 2022, locations: true });
       traverse(ast, (node, parent) => {
@@ -254,8 +280,8 @@ function findInvocations(fileContents, callees, acorn) {
             if (firstArg && firstArg.type === 'ObjectExpression') {
               let idProperty = firstArg.properties.find(p =>
                 p.value.type === 'ArrayExpression' &&
-                p.value.elements.every(e => e.type == 'ArrayExpression') // e.type === 'Literal' && typeof e.value === 'string')
-              )
+                p.value.elements.every(e => e.type == 'ArrayExpression')
+              );
 
               if (idProperty) {
                 const idValues = idProperty.value.elements[0].elements.map(e => e.value).join(', ');
@@ -341,10 +367,10 @@ import('/acorn.mjs').then(acorn => {
     chrome.devtools.inspectedWindow.getResources(async (resources) => {
       const bootstrapResource = resources.find(r => r.type === 'script' && r.url.includes('/m=_b'));
 
-      const loadedModuleContents = await loadAndProcessModules(bootstrapResource);
+      const moduleToContentMap = await loadAndProcessModules(bootstrapResource);
 
-      const { fileContents, callees } = await processJavaScriptResources(resources, acorn, loadedModuleContents);
-      findInvocations(fileContents, callees, acorn);
+      const { fileContents, callees } = await processJavaScriptResources(resources, acorn, moduleToContentMap);
+      findInvocations(fileContents, callees, acorn, moduleToContentMap);
     });
   }
 
