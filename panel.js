@@ -448,3 +448,82 @@ searchInput.addEventListener('input', () => {
     });
   }
 });
+
+let angularComponentCreation = "";
+
+const scriptToInject = `
+console.log("HANDS ON THA WHEEL - Beginning tracking.");
+if (!window.WIZ_global_data) {
+  // In case WIZ_global_data is not defined when the script runs
+  // we can't proceed, so we'll just log an error.
+  console.error("LaunchControl Patch: WIZ_global_data is not available.");
+} else {
+  const targetObjectKey = WIZ_global_data["b5W2zf"];
+  if (!window[targetObjectKey]) {
+    window[targetObjectKey] = {};
+  }
+
+  if (!window.varToComponentMap) {
+    window.varToComponentMap = {};
+  }
+
+  window.original_Ih = function(){};
+  window.modded_Ih = function(){};
+
+  Object.defineProperty(window[targetObjectKey], "Ih", {
+      enumerable: true,
+      configurable: true,
+      set: function (originalSetter){
+          console.log("LaunchControl Patch: Intercepted set for 'Ih'. Original setter:", originalSetter);
+          window.original_Ih = originalSetter;
+          window.modded_Ih = function(a) {
+              try {
+                if (a?.type?.ea){
+                    const str = a.type.ea.toString();
+                    const lastPipeIndex = str.lastIndexOf('||');
+                    const closingParenIndex = str.indexOf(')', lastPipeIndex);
+                    const variableName = str.slice(lastPipeIndex + 2, closingParenIndex);
+                    
+                    console.log("LaunchControl Patch: Intercepted component creation for variable:", variableName);
+                    const createdComponent = window.original_Ih(a);
+                    window.varToComponentMap[variableName] = createdComponent;
+                        
+                    return createdComponent;
+                }
+              } catch (e) {
+                console.error("LaunchControl Patch: Error in patched 'Ih' function:", e);
+              }
+              // Fallback
+              return window.original_Ih(a);
+          }
+      },
+      get: function () {
+          // Return the patched function if it exists, otherwise the original
+          return window.modded_Ih || window.original_Ih;
+      }
+  });
+  console.log("LaunchControl Patch: Property 'Ih' on object", targetObjectKey, "is now being watched.");
+}
+`;
+
+function injectScript() {
+  chrome.devtools.inspectedWindow.eval(
+    scriptToInject,
+    function(result, isException) {
+      if (isException) {
+        console.error("LaunchControl: Failed to inject script:", isException);
+      } else {
+        console.log("LaunchControl: Script injected successfully.");
+      }
+    }
+  );
+}
+
+// Inject the script when the panel is first opened
+injectScript();
+
+// And inject it again every time the page navigates
+chrome.devtools.network.onNavigated.addListener(function() {
+  console.log("LaunchControl: Page navigated, re-injecting script.");
+  injectScript();
+});
