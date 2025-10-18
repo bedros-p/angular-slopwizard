@@ -5,6 +5,14 @@
   "description": "A simple Chrome extension.",
   "devtools_page": "devtools.html",
   "permissions": [
-
+    "scripting",
+    "activeTab"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["injected_script.js"],
+      "run_at": "document_start"
+    }
   ]
 }
