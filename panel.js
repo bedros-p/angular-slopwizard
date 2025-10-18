@@ -1,3 +1,6 @@
+var globalCallee = ""
+var appName = ""
+
 function traverse(node, callback, parent = null) {
   if (!node) return;
   callback(node, parent);
@@ -15,7 +18,7 @@ function traverse(node, callback, parent = null) {
   }
 }
 
-function isAngularComponent(node) {
+function isEmptyRouterComponent(node) {
   if (node.type === 'AssignmentExpression' && node.right.type === 'CallExpression') {
     const callExpression = node.right;
     if (callExpression.callee.type === 'MemberExpression' && callExpression.arguments.length > 0) {
@@ -107,7 +110,7 @@ async function loadAndProcessModules(bootstrapResource) {
       });
     });
 
-    // Parse scriptContent to extract module codes
+    // Parse scriptContent to extract module codes (those are in the code due to im=1, insert_markers)
     const moduleRegex = /\/\*_M:([a-zA-Z0-9_]+)\*\/([\s\S]*?)(?=\/\*\_M:[a-zA-Z0-9_]+\*\/|$)/g;
     let match;
     while ((match = moduleRegex.exec(scriptContent)) !== null) {
@@ -115,7 +118,7 @@ async function loadAndProcessModules(bootstrapResource) {
       const moduleCode = match[2].trim();
       moduleToContentMap.set(moduleName, moduleCode);
     }
-    console.log("Populated moduleToContentMap:", moduleToContentMap);
+    // console.log("Populated moduleToContentMap:", moduleToContentMap);
 
   } catch (e) {
     console.error("Error fetching or parsing module manager script:", e);
@@ -152,10 +155,14 @@ async function processJavaScriptResources(resources, acorn, moduleToContentMap) 
         try {
           const ast = acorn.parse(cleanedContent, { ecmaVersion: 2022 });
           traverse(ast, (node) => {
-            if (isAngularComponent(node)) {
+            if (isEmptyRouterComponent(node)) {
               const componentInfo = getComponentInfo(node);
               if (componentInfo.callee) {
                 callees.add(componentInfo.callee);
+                globalCallee = componentInfo.callee;
+
+                // Inject the script when the panel is first opened
+                injectScript();
               }
             }
           });
@@ -182,10 +189,14 @@ async function processJavaScriptResources(resources, acorn, moduleToContentMap) 
               try {
                 const ast = acorn.parse(cleanedContent, { ecmaVersion: 2022 });
                 traverse(ast, (node) => {
-                  if (isAngularComponent(node)) {
+                  if (isEmptyRouterComponent(node)) {
                     const componentInfo = getComponentInfo(node);
                     if (componentInfo.callee) {
                       callees.add(componentInfo.callee);
+                      globalCallee = componentInfo.callee;
+                      console.log("CALLEEEEEE:", componentInfo.callee)
+                      // // Inject the script when the panel is first opened
+                      injectScript();
                     }
                   }
                 });
@@ -449,16 +460,13 @@ searchInput.addEventListener('input', () => {
   }
 });
 
-let angularComponentCreation = "";
 
-const scriptToInject = `
-console.log("HANDS ON THA WHEEL - Beginning tracking.");
-if (!window.WIZ_global_data) {
-  // In case WIZ_global_data is not defined when the script runs
-  // we can't proceed, so we'll just log an error.
-  console.error("LaunchControl Patch: WIZ_global_data is not available.");
-} else {
-  const targetObjectKey = WIZ_global_data["b5W2zf"];
+function injectScript() {
+
+  const scriptToInject = `
+  console.log("HANDS ON THA WHEEL - Beginning tracking of ${globalCallee} under ${appName}");
+
+  const targetObjectKey = "${appName}";
   if (!window[targetObjectKey]) {
     window[targetObjectKey] = {};
   }
@@ -467,16 +475,16 @@ if (!window.WIZ_global_data) {
     window.varToComponentMap = {};
   }
 
-  window.original_Ih = function(){};
-  window.modded_Ih = function(){};
+  window.original_creator = function(){};
+  window.modded_creator = function(){};
 
-  Object.defineProperty(window[targetObjectKey], "Ih", {
+  Object.defineProperty(window[targetObjectKey], "${globalCallee.split(".")[1]}", {
       enumerable: true,
       configurable: true,
       set: function (originalSetter){
-          console.log("LaunchControl Patch: Intercepted set for 'Ih'. Original setter:", originalSetter);
-          window.original_Ih = originalSetter;
-          window.modded_Ih = function(a) {
+          console.log("LaunchControl Patch: Intercepted set for ${globalCallee}. Original setter:", originalSetter);
+          window.original_creator = originalSetter;
+          window.modded_creator = function(a) {
               try {
                 if (a?.type?.ea){
                     const str = a.type.ea.toString();
@@ -485,31 +493,30 @@ if (!window.WIZ_global_data) {
                     const variableName = str.slice(lastPipeIndex + 2, closingParenIndex);
                     
                     console.log("LaunchControl Patch: Intercepted component creation for variable:", variableName);
-                    const createdComponent = window.original_Ih(a);
+                    const createdComponent = window.original_creator(a);
                     window.varToComponentMap[variableName] = createdComponent;
                         
                     return createdComponent;
                 }
               } catch (e) {
-                console.error("LaunchControl Patch: Error in patched 'Ih' function:", e);
+                console.error("LaunchControl Patch: Error in patched ${globalCallee} function:", e);
               }
               // Fallback
-              return window.original_Ih(a);
+              return window.original_creator(a);
           }
       },
       get: function () {
           // Return the patched function if it exists, otherwise the original
-          return window.modded_Ih || window.original_Ih;
+          return window.modded_creator || window.original_creator;
       }
   });
-  console.log("LaunchControl Patch: Property 'Ih' on object", targetObjectKey, "is now being watched.");
-}
-`;
+  console.log("LaunchControl Patch: Property ${globalCallee} on object", targetObjectKey, "is now being watched.");
+  `;
 
-function injectScript() {
   chrome.devtools.inspectedWindow.eval(
     scriptToInject,
     function(result, isException) {
+      console.log(scriptToInject)
       if (isException) {
         console.error("LaunchControl: Failed to inject script:", isException);
       } else {
@@ -518,12 +525,12 @@ function injectScript() {
     }
   );
 }
-
-// Inject the script when the panel is first opened
-injectScript();
-
+chrome.devtools.inspectedWindow.eval(`WIZ_global_data["b5W2zf"]`, function(res, exception){
+  appName = res;
+  console.log(appName)
+})
 // And inject it again every time the page navigates
 chrome.devtools.network.onNavigated.addListener(function() {
   console.log("LaunchControl: Page navigated, re-injecting script.");
-  injectScript();
+  injectScript(window.callee);
 });
