@@ -1,5 +1,67 @@
 var globalCallee = ""
 var appName = ""
+let isForceRenderMode = false;
+let sourceComponent = null;
+
+function swapComponents(destinationVar, sourceVar) {
+  const script = `
+    (function() {
+      const appName = "${appName}";
+      const destExpr = "${destinationVar}".replace('_', appName);
+      
+      let sourceValue;
+      if ("${sourceVar}".startsWith('_.')) {
+        const sourceExpr = "${sourceVar}".replace('_', appName);
+        try {
+          sourceValue = eval(sourceExpr);
+        } catch (e) {
+          console.error("LaunchControl: Could not evaluate source expression:", sourceExpr, e);
+          return;
+        }
+      } else {
+        if (window.varToComponentMap && window.varToComponentMap["${sourceVar}"]) {
+          sourceValue = window.varToComponentMap["${sourceVar}"];
+        } else {
+          console.error("LaunchControl: Source component '${sourceVar}' not found in varToComponentMap.");
+          return;
+        }
+      }
+      
+      console.log("LaunchControl: Performing swap. Destination:", destExpr, "Source value:", sourceValue);
+      
+      try {
+        const parts = destExpr.split('.');
+        const prop = parts.pop();
+        const objExpr = parts.join('.');
+        let obj;
+        try {
+          obj = eval(objExpr);
+        } catch (e) {
+          console.error("LaunchControl: Could not evaluate destination object expression:", objExpr, e);
+          return;
+        }
+        
+        if (obj) {
+          obj[prop] = sourceValue;
+          console.log("LaunchControl: Swap complete.");
+        } else {
+          console.error("LaunchControl: Destination object not found:", objExpr);
+        }
+        
+      } catch (e) {
+        console.error("LaunchControl: Error during swap assignment:", e);
+      }
+    })();
+  `;
+  
+  chrome.devtools.inspectedWindow.eval(script, (result, isException) => {
+    if (isException) {
+      console.error("LaunchControl: Failed to execute swap script:", isException);
+    } else {
+      console.log("LaunchControl: Swap script executed.");
+    }
+  });
+}
 
 function traverse(node, callback, parent = null) {
   if (!node) return;
@@ -359,6 +421,49 @@ function processFilesForInvocations(files, callees, acorn) {
             titleSpan.textContent = title;
 
             if (assignmentVar) {
+              details.dataset.assignmentVar = assignmentVar;
+              details.dataset.isPublic = assignmentVar.startsWith('_.');
+
+              details.addEventListener('click', (event) => {
+                if (isForceRenderMode) {
+                  event.preventDefault();
+                  event.stopPropagation();
+
+                  if (!sourceComponent) {
+                    sourceComponent = details.dataset.assignmentVar;
+                    console.log("Source component selected:", sourceComponent);
+                    details.style.backgroundColor = 'rgba(255, 255, 0, 0.3)';
+                    
+                    document.querySelectorAll('#modules-container details[data-assignment-var]').forEach(d => {
+                      if (d.dataset.isPublic !== 'true') {
+                        d.style.display = 'none';
+                      }
+                    });
+                  } else {
+                    const destinationComponent = details.dataset.assignmentVar;
+                    
+                    if (details.dataset.isPublic !== 'true') {
+                      console.error("LaunchControl: Destination must be a public component.");
+                      return;
+                    }
+                    
+                    console.log(`Swapping ${destinationComponent} with component from ${sourceComponent}`);
+                    swapComponents(destinationComponent, sourceComponent);
+                    
+                    const forceRenderButton = document.getElementById('force-render-button');
+                    isForceRenderMode = false;
+                    forceRenderButton.textContent = 'Force Render';
+                    document.body.style.border = 'none';
+                    sourceComponent = null;
+                    
+                    document.querySelectorAll('#modules-container details').forEach(d => {
+                      d.style.display = '';
+                      d.style.backgroundColor = '';
+                    });
+                  }
+                }
+              });
+
               const varSpan = document.createElement('span');
               varSpan.textContent = assignmentVar;
               varSpan.style.minWidth = '150px';
@@ -533,4 +638,22 @@ chrome.devtools.inspectedWindow.eval(`WIZ_global_data["b5W2zf"]`, function(res, 
 chrome.devtools.network.onNavigated.addListener(function() {
   console.log("LaunchControl: Page navigated, re-injecting script.");
   injectScript(window.callee);
+});
+
+const forceRenderButton = document.getElementById('force-render-button');
+forceRenderButton.addEventListener('click', () => {
+  isForceRenderMode = !isForceRenderMode;
+  if (isForceRenderMode) {
+    forceRenderButton.textContent = 'Cancel Force Render';
+    document.body.style.border = '2px solid red';
+    sourceComponent = null;
+  } else {
+    forceRenderButton.textContent = 'Force Render';
+    document.body.style.border = 'none';
+    sourceComponent = null;
+    document.querySelectorAll('#modules-container details').forEach(d => {
+      d.style.display = '';
+      d.style.backgroundColor = '';
+    });
+  }
 });
